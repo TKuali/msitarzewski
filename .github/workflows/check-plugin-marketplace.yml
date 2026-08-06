@@ -1,0 +1,42 @@
+name: Check Plugin Marketplace Consistency
+
+# Runs on every PR (no path filter on purpose): a new division or agent must
+# trip this check even when nobody touched .claude-plugin/, plugins/, or the
+# build script. The `version` field is intentionally omitted from every manifest
+# so Claude Code versions each plugin by git commit SHA, so the authoritative
+# validate runs WITHOUT --strict (which would fail on that deliberate warning).
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  check-plugin-marketplace:
+    name: marketplace manifests match the roster
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate generated marketplace manifests
+        run: |
+          chmod +x scripts/check-plugin-marketplace.sh
+          ./scripts/check-plugin-marketplace.sh
+
+      - name: Validate against Claude Code plugin rules
+        run: npx -y @anthropic-ai/claude-code plugin validate .
+
+      # Registration smoke test: the whole point of the plugins/ -> default
+      # commands/ layout is that skills actually register. This would have
+      # caught the old explicit-`agents`-field design, which installed cleanly
+      # but registered 0 components.
+      - name: Smoke test plugin registration
+        run: |
+          export CLAUDE_CONFIG_DIR="$(mktemp -d)"
+          export CLAUDE_CODE_PLUGIN_CACHE_DIR="$CLAUDE_CONFIG_DIR/cache"
+          npx -y @anthropic-ai/claude-code plugin marketplace add "$PWD"
+          npx -y @anthropic-ai/claude-code plugin install agency-finance@agency-agents
+          # Assert a non-zero skill count (the drift check already guarantees
+          # the manifest lists 5); don't hardcode a magic number.
+          npx -y @anthropic-ai/claude-code plugin details agency-finance \
+            | grep -qE 'Skills \([1-9][0-9]*\)' \
+            || { echo "FAILED: agency-finance did not register any skills"; exit 1; }
